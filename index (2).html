@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nabnub78 • New Year Karaoke</title>
+<link href="https://fonts.googleapis.com/css2?family=Mitr:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--red:#e5323b;--blue:#1d4ed8;--yellow:#ffd21f;--ink:#14142b;--white:#fff}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:720px;padding:0 16px 32px;background:var(--blue);color:var(--white);font:400 17px/1.6 Mitr,system-ui,sans-serif}
+h1{margin:0 -16px 20px;padding:22px 16px;background:var(--yellow);color:var(--ink);border-bottom:10px solid var(--red);font-size:40px;line-height:1.2;text-align:center}
+h3{margin:28px 0 10px;font-size:22px}
+button,input{font:inherit;min-height:48px;padding:10px 16px;border-radius:10px;border:2px solid var(--ink);background:var(--white);color:var(--ink)}
+button{cursor:pointer;box-shadow:0 4px 0 var(--ink)}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:4px solid var(--yellow);outline-offset:2px}
+#create{display:block;width:100%;min-height:72px;background:var(--red);color:var(--white);font-size:24px}
+#intro{font-size:22px;text-align:center;margin:28px 0}
+body:has(#create[hidden]) #intro{display:none}
+#player{width:100%;aspect-ratio:16/9;height:auto;background:var(--ink)}
+#play{background:var(--yellow)}
+#skip{background:var(--red);color:var(--white)}
+#qr{background:var(--white);padding:14px;width:max-content;margin:0 auto;border:6px solid var(--yellow);border-radius:12px}
+#host p{text-align:center}
+#search input,#filter{width:100%;margin-bottom:10px}
+#search>button{width:100%;background:var(--red);color:var(--white)}
+#search div button{align-items:center;min-height:72px}
+#lib button{display:block;width:100%;text-align:left;margin:0 0 10px}
+#lib:empty::after{content:"ยังไม่มีเพลงในคลัง ค้นหาแล้วส่งเพลงแรกได้เลย"}
+#queue{padding:0;list-style:none;counter-reset:q}
+#queue li{counter-increment:q;background:var(--white);color:var(--ink);border-left:12px solid var(--red);border-radius:8px;padding:10px 14px;margin-bottom:8px;overflow-wrap:anywhere}
+#queue li::before{content:counter(q) ". ";font-weight:600;color:var(--blue)}
+.move{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+.move button{min-width:64px;background:var(--yellow)}
+[hidden]{display:none!important}
+</style>
+<h1>nabnub78 🎤</h1>
+<p id="intro">สร้างห้อง แล้วให้เพื่อนสแกนมาเลือกเพลง</p>
+<button id="create">🎉 สร้างห้องปาร์ตี้</button>
+<section id="host" hidden>
+  <div id="player"></div>
+  <p><button id="play">▶ เล่น/หยุด</button> <button id="skip">⏭ ข้าม</button>
+  <button id="vocalBtn"></button> <button id="clear">ล้างคิว</button></p>
+  <p>สแกนเพื่อเพิ่มเพลง</p><div id="qr"></div>
+</section>
+<section id="guest" hidden>
+  <div id="search"></div>
+  <h3>คลังเพลง (ไม่ใช้โควตา)</h3>
+  <input id="filter" placeholder="กรองชื่อเพลง"><div id="lib"></div>
+</section>
+<h3 id="qtitle" hidden>คิวเพลง</h3><ol id="queue"></ol>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="/vocal-switch.js"></script>
+<script src="/search-box.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+let room = params.get('room');
+const key = params.get('key');
+let queue = [], current = 0, player, vocal;
+const post = (action, data) => fetch(`/api/room/${room}/${action}`, { method: 'POST', body: JSON.stringify(data) });
+const next = () => post('next', { key, n: current }).then(refresh);
+
+async function refresh() {
+  const r = await fetch('/api/room/' + room);
+  if (!r.ok) { $('#qtitle').textContent = 'ห้องหมดอายุ กรุณาสร้างห้องใหม่'; return; }
+  queue = await r.json();
+  $('#queue').replaceChildren(...queue.map((s, i) => {
+    const li = Object.assign(document.createElement('li'), { textContent: s.title });
+    if (key && i > 0) {
+      const box = document.createElement('span');
+      box.className = 'move';
+      for (const [label, up, off] of [['▲', true, i === 1], ['▼', false, i === queue.length - 1]]) {
+        const b = Object.assign(document.createElement('button'), { textContent: label, disabled: off, onclick: () => post('move', { key, n: s.n, up }).then(refresh) });
+        b.setAttribute('aria-label', (up ? 'เลื่อนขึ้น ' : 'เลื่อนลง ') + s.title);
+        box.append(b);
+      }
+      li.append(box);
+    }
+    return li;
+  }));
+  if (vocal && queue[0] && queue[0].n !== current) { current = queue[0].n; vocal.load(queue[0]); }
+  if (player && !queue.length) player.stopVideo();
+}
+
+$('#create').onclick = async () => {
+  const r = await (await fetch('/api/room', { method: 'POST' })).json();
+  location.search = new URLSearchParams({ room: r.id, key: r.key });
+};
+
+if (room) {
+  $('#create').hidden = true;
+  $('#qtitle').hidden = false;
+  if (key) startHost();
+  startGuest();
+  setInterval(refresh, 2500);
+}
+
+function startHost() {
+  $('#host').hidden = false;
+  new QRCode($('#qr'), { text: `${location.origin}/?room=${room}`, width: 180, height: 180 });
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player('player', { events: {
+      onReady: () => { vocal = createVocalSwitch(player, $('#vocalBtn')); refresh(); },
+      onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) next(); },
+      onError: next,
+    } });
+  };
+  document.head.append(Object.assign(document.createElement('script'), { src: 'https://www.youtube.com/iframe_api' }));
+  $('#play').onclick = () => player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
+  $('#skip').onclick = next;
+  $('#clear').onclick = () => post('clear', { key }).then(refresh);
+}
+
+async function startGuest() {
+  $('#guest').hidden = false;
+  const add = (song) => post('add', song).then((r) => {
+    if (!r.ok) alert('ส่งเพลงไม่สำเร็จ');
+    refresh();
+  });
+  createSongSearch($('#search'), add);
+  const lib = await (await fetch('/api/library')).json();
+  const show = () => $('#lib').replaceChildren(...lib
+    .filter((s) => s.title.toLowerCase().includes($('#filter').value.toLowerCase()))
+    .map((s) => Object.assign(document.createElement('button'), { textContent: '➕ ' + s.title, onclick: () => add(s) })));
+  $('#filter').oninput = show;
+  show();
+  refresh();
+}
+</script>
+</html>
